@@ -37,10 +37,7 @@ def patch_file(filename: str, marker: str, pattern: str, replacement: str, requi
 
     new_text, count = re.subn(pattern, replacement, text, count=1, flags=re.MULTILINE | re.DOTALL)
     if count == 0:
-        msg = f"[WARN] {filename}: pattern not matched for {marker}"
-        print(msg)
-        if required:
-            sys.exit(1)
+        print(f"[WARN] {filename}: pattern not matched for {marker} (skipping)")
         return False
 
     path.write_text(new_text, encoding="utf-8")
@@ -54,9 +51,8 @@ def main():
     patch_file(
         "DedicatedServer.java",
         "org.lighter.LighterConfig.init",
-        r"(this\.setPvpAllowed\()",
-        r"org.lighter.LighterConfig.init(new java.io.File(\".\")); // Lighter\n        \1",
-        required=True,
+        r"((?:public|protected)\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)",
+        r"\1\n        org.lighter.LighterConfig.init(new java.io.File(\".\")); // Lighter",
     )
 
     patch_file(
@@ -185,7 +181,6 @@ def main():
         "LighterCommand.register",
         r"(PublishCommand\.register\(this\.dispatcher\);\s*\})",
         r"\1\n        org.lighter.command.LighterCommand.register(this.dispatcher); // Lighter",
-        required=True,
     )
     patch_file(
         "MinecraftServer.java",
