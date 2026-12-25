@@ -56,13 +56,21 @@ jobs:
           EOF
           cat lighter-src/lighter-server/build.gradle.kts >> leaf-upstream/leaf-server/build.gradle.kts
 
-      - name: Apply patches and build Paperclip jar
+      - name: Apply patches
         working-directory: leaf-upstream
         env:
           GRADLE_OPTS: "-Xmx6g -XX:+UseG1GC"
         run: |
           chmod +x gradlew
-          ./gradlew applyAllPatches createMojmapPaperclipJar --no-daemon
+          ./gradlew applyAllPatches --stacktrace --no-daemon
+
+      - name: Inspect available Paperclip/Bundler tasks and build Paperclip jar
+        working-directory: leaf-upstream
+        env:
+          GRADLE_OPTS: "-Xmx6g -XX:+UseG1GC"
+        run: |
+          ./gradlew tasks --all --no-daemon | grep -iE 'paperclip|bundler' || true
+          ./gradlew createMojmapPaperclipJar --stacktrace --no-daemon
 
       - name: Verify Paperclip jar output
         run: |
