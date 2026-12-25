@@ -32,31 +32,7 @@ jobs:
           git config --global user.email "lighter-ci@users.noreply.github.com"
           git clone --branch ver/1.21.11 --depth 1 https://github.com/Winds-Studio/Leaf.git leaf-upstream
 
-      - name: Integrate Lighter sources, patches, and build.gradle.kts overlay
-        run: |
-          set -euo pipefail
-          mkdir -p leaf-upstream/leaf-server/src/main/java/org
-          cp -r lighter-src/lighter-server/src/main/java/org/lighter leaf-upstream/leaf-server/src/main/java/org/
-
-          mkdir -p leaf-upstream/leaf-server/minecraft-patches/features
-          for p in \
-            0001-Off-heap-chunk-palettes-shared-packet-cache-and-CoW-.patch \
-            0002-Linear-region-format-and-async-virtual-thread-chunk-IO.patch \
-            0003-Zero-allocation-Netty-and-O1-spatial-entity-tracking.patch \
-            0004-Bukkit-safe-hybrid-multi-threading.patch \
-            0005-Engine-physics-tick-loop-and-tick-engine-optimizations.patch \
-            0006-Built-in-bot-benchmark-suite-and-metrics.patch
-          do
-            cp "lighter-src/lighter-server/minecraft-patches/features/$p" "leaf-upstream/leaf-server/minecraft-patches/features/lighter-$p"
-          done
-
-          cat >> leaf-upstream/leaf-server/build.gradle.kts <<'EOF'
-
-          // --- Lighter 1.21.11 Overlay ---
-          EOF
-          cat lighter-src/lighter-server/build.gradle.kts >> leaf-upstream/leaf-server/build.gradle.kts
-
-      - name: Apply patches
+      - name: Apply upstream Leaf patches
         working-directory: leaf-upstream
         env:
           GRADLE_OPTS: "-Xmx6g -XX:+UseG1GC"
@@ -64,13 +40,26 @@ jobs:
           chmod +x gradlew
           ./gradlew applyAllPatches --stacktrace --no-daemon
 
-      - name: Inspect available Paperclip/Bundler tasks and build Paperclip jar
+      - name: Integrate Lighter sources, hooks, and build.gradle.kts overlay
+        run: |
+          set -euo pipefail
+          mkdir -p leaf-upstream/leaf-server/src/main/java/org
+          cp -r lighter-src/lighter-server/src/main/java/org/lighter leaf-upstream/leaf-server/src/main/java/org/
+
+          python3 lighter-src/scripts/apply_lighter_hooks.py leaf-upstream
+
+          cat >> leaf-upstream/leaf-server/build.gradle.kts <<'EOF'
+
+          // --- Lighter 1.21.11 Overlay ---
+          EOF
+          cat lighter-src/lighter-server/build.gradle.kts >> leaf-upstream/leaf-server/build.gradle.kts
+
+      - name: Build Lighter Paperclip jar
         working-directory: leaf-upstream
         env:
           GRADLE_OPTS: "-Xmx6g -XX:+UseG1GC"
         run: |
-          ./gradlew tasks --all --no-daemon | grep -iE 'paperclip|bundler' || true
-          ./gradlew createMojmapPaperclipJar --stacktrace --no-daemon
+          ./gradlew createMojmapPaperclipJar -x applyAllPatches -x applyMinecraftFeaturePatches -x applyPaperApiFeaturePatches --stacktrace --no-daemon
 
       - name: Verify Paperclip jar output
         run: |
