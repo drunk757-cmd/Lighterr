@@ -28,9 +28,9 @@ jobs:
 
       - name: Clone upstream Leaf (ver/1.21.11)
         run: |
+          git config --global user.name "Lighter CI"
+          git config --global user.email "lighter-ci@users.noreply.github.com"
           git clone --branch ver/1.21.11 --depth 1 https://github.com/Winds-Studio/Leaf.git leaf-upstream
-          git -C leaf-upstream config user.name "Lighter CI"
-          git -C leaf-upstream config user.email "lighter-ci@users.noreply.github.com"
 
       - name: Integrate Lighter sources, patches, and build.gradle.kts overlay
         run: |
