@@ -1,0 +1,257 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lighter Engine <lighter@localhost>
+Date: Mon, 15 Dec 2026 07:48:00 +0530
+Subject: [PATCH 0003/0006] Zero-allocation Netty and O(1) spatial entity tracking
+
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -180,6 +180,7 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
+     private static final int INITIAL_AIR_SUPPLY = 300;
+     public int id = ENTITY_COUNTER.incrementAndGet();
++    public long lighter$spatialChunkKey = org.lighter.spatial.LighterSpatialGrid.UNTRACKED_KEY; // Lighter - O(1) spatial grid cell
+ 
+     public void setPosRaw(double x, double y, double z) {
+         if (this.position.x != x || this.position.y != y || this.position.z != z) {
+@@ -192,6 +193,14 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
+                 this.blockPosition = new BlockPos(i, j, k);
+                 this.chunkPosition = new ChunkPos(this.blockPosition);
+                 this.levelCallback.onMove();
++                // Lighter start - update spatial grid only on chunk boundary crossing
++                if (this.lighter$spatialChunkKey != org.lighter.spatial.LighterSpatialGrid.UNTRACKED_KEY
++                    && this.level instanceof net.minecraft.server.level.ServerLevel serverLevel
++                    && org.lighter.LighterConfig.networkSpatialGridTracking) {
++                    this.lighter$spatialChunkKey = serverLevel.lighter$getSpatialGrid().onEntityMove(
++                        this.id, this instanceof net.minecraft.server.level.ServerPlayer,
++                        this.lighter$spatialChunkKey, this.chunkPosition.x, this.chunkPosition.z
++                    );
++                }
++                // Lighter end
+             }
+         }
+     }
+@@ -2640,6 +2649,11 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
+     public void setAirSupply(int air) {
++        // Lighter start - short-circuit EntityAirChangeEvent when no listeners exist
++        if (org.lighter.network.EventShortCircuitGuard.canSkipEntityAirChange()) {
++            this.entityData.set(DATA_AIR_SUPPLY_ID, air);
++            return;
++        }
++        // Lighter end
+         org.bukkit.event.entity.EntityAirChangeEvent event = new org.bukkit.event.entity.EntityAirChangeEvent(this.getBukkitEntity(), air);
+         event.getEntity().getServer().getPluginManager().callEvent(event);
+         if (event.isCancelled()) {
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -195,6 +195,12 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+     private final LevelTicks<Block> blockTicks = new LevelTicks<>(this::isPositionTickingWithEntitiesLoaded);
+     private final LevelTicks<Fluid> fluidTicks = new LevelTicks<>(this::isPositionTickingWithEntitiesLoaded);
+     private final PathTypeCache pathTypesByPosCache = new PathTypeCache();
++    // Lighter start - O(1) spatial entity & player grid
++    private final org.lighter.spatial.LighterSpatialGrid lighter$spatialGrid = new org.lighter.spatial.LighterSpatialGrid();
++    public org.lighter.spatial.LighterSpatialGrid lighter$getSpatialGrid() {
++        return this.lighter$spatialGrid;
++    }
++    // Lighter end
+ 
+     // Paper - chunk tracking
+     final class EntityCallbacks implements LevelCallback<Entity> {
+@@ -2180,6 +2186,12 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+         @Override
+         public void onTrackingStart(Entity entity) {
+             ServerLevel.this.getChunkSource().addEntity(entity);
++            // Lighter start - register entity in spatial grid
++            ChunkPos cp = entity.chunkPosition();
++            entity.lighter$spatialChunkKey = ServerLevel.this.lighter$getSpatialGrid().onEntitySpawn(
++                entity.getId(), entity instanceof ServerPlayer, cp.x, cp.z
++            );
++            // Lighter end
+             if (entity instanceof ServerPlayer serverPlayer) {
+                 ServerLevel.this.players.add(serverPlayer);
+                 ServerLevel.this.updateSleepingPlayerList();
+@@ -2210,6 +2222,12 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+         @Override
+         public void onTrackingEnd(Entity entity) {
+             ServerLevel.this.getChunkSource().removeEntity(entity);
++            // Lighter start - remove entity from spatial grid
++            ServerLevel.this.lighter$getSpatialGrid().onEntityRemove(
++                entity.getId(), entity instanceof ServerPlayer, entity.lighter$spatialChunkKey
++            );
++            entity.lighter$spatialChunkKey = org.lighter.spatial.LighterSpatialGrid.UNTRACKED_KEY;
++            // Lighter end
+             if (entity instanceof ServerPlayer serverPlayer) {
+                 ServerLevel.this.players.remove(serverPlayer);
+                 ServerLevel.this.updateSleepingPlayerList();
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1210,6 +1210,27 @@ public class ChunkMap extends ChunkStorage implements ChunkHolder.PlayerProvider
+         public void updatePlayers(List<ServerPlayer> playersList) {
++            // Lighter start - O(1) spatial grid player lookup instead of O(N^2) player list scan
++            if (org.lighter.LighterConfig.networkSpatialGridTracking) {
++                ChunkPos cp = this.entity.chunkPosition();
++                int chunkRadius = Math.min(this.getEffectiveRange() >> 4, ChunkMap.this.serverViewDistance) + 1;
++                ChunkMap.this.level.lighter$getSpatialGrid().forEachPlayerInRadius(
++                    cp.x, cp.z, chunkRadius,
++                    playerId -> {
++                        if (ChunkMap.this.level.getEntity(playerId) instanceof ServerPlayer player) {
++                            this.updatePlayer(player);
++                        }
++                    }
++                );
++                // Untrack any existing viewers that moved out of range
++                var it = this.seenBy.iterator();
++                while (it.hasNext()) {
++                    ServerPlayerConnection conn = it.next();
++                    ServerPlayer viewer = conn.getPlayer();
++                    if (viewer.chunkPosition().getChessboardDistance(cp) > chunkRadius) {
++                        this.updatePlayer(viewer);
++                    }
++                }
++                return;
++            }
++            // Lighter end
+             for (ServerPlayer serverPlayer : playersList) {
+                 this.updatePlayer(serverPlayer);
+             }
+diff --git a/net/minecraft/server/network/ServerConnectionListener.java b/net/minecraft/server/network/ServerConnectionListener.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/network/ServerConnectionListener.java
++++ b/net/minecraft/server/network/ServerConnectionListener.java
+@@ -95,6 +95,8 @@ public class ServerConnectionListener {
+             this.channels.add(
+                 new ServerBootstrap()
+                     .channel(clazz)
++                    .option(ChannelOption.ALLOCATOR, io.netty.buffer.PooledByteBufAllocator.DEFAULT) // Lighter - pooled direct Netty buffers
++                    .childOption(ChannelOption.ALLOCATOR, io.netty.buffer.PooledByteBufAllocator.DEFAULT) // Lighter
+                     .childHandler(
+                         new ChannelInitializer<Channel>() {
+                             @Override
+diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
+index 0000000..1111111 100644
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -78,6 +78,15 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+     private boolean handlingFault;
+     private volatile boolean isPending = true;
+     private final Queue<Consumer<Connection>> pendingActions = Queues.newConcurrentLinkedQueue();
++    // Lighter start - tick-end flush coalescing state
++    private final java.util.concurrent.atomic.AtomicBoolean lighter$flushPending = new java.util.concurrent.atomic.AtomicBoolean(false);
++    public boolean lighter$tryMarkFlushPending() {
++        return this.lighter$flushPending.compareAndSet(false, true);
++    }
++    public void lighter$clearFlushPending() {
++        this.lighter$flushPending.set(false);
++    }
++    // Lighter end
+ 
+     private void sendPacket(Packet<?> packet, @Nullable PacketSendListener sendListener, boolean flush) {
+         this.sentPackets++;
++        // Lighter start - coalesce non-critical flushes until end of server tick
++        if (flush && org.lighter.network.PacketCoalescingManager.shouldCoalesce(this, packet)) {
++            flush = false;
++            org.lighter.network.PacketCoalescingManager.markDirty(this);
++        }
++        // Lighter end
+         if (this.channel.eventLoop().inEventLoop()) {
+             this.doSendPacket(packet, sendListener, flush);
+         } else {
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1620,6 +1620,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         this.getConnection().tick();
+         profilerFiller.popPush("players");
+         this.playerList.tick();
++        org.lighter.network.PacketCoalescingManager.flushAll(); // Lighter - single coalesced flush per active socket
+         profilerFiller.pop();
+     }
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -1410,6 +1410,8 @@ public class ServerGamePacketListenerImpl
+                             if (!this.player.isChangingDimension() && this.waitingForRespawn == null) {
+                                 // CraftBukkit start - fire PlayerMoveEvent
++                                if (!org.lighter.network.EventShortCircuitGuard.canSkipPlayerMove()) { // Lighter - skip Location/CraftPlayer alloc when unlistened
+                                 org.bukkit.entity.Player player = this.getCraftPlayer();
+                                 org.bukkit.Location from = new org.bukkit.Location(player.getWorld(), prevX, prevY, prevZ, prevYaw, prevPitch);
+                                 org.bukkit.Location to = player.getLocation().clone();
+@@ -1435,6 +1437,7 @@ public class ServerGamePacketListenerImpl
+                                     }
+                                 }
++                                } // Lighter end
+                                 // CraftBukkit end
+                             }
+diff --git a/net/minecraft/world/level/redstone/NeighborUpdater.java b/net/minecraft/world/level/redstone/NeighborUpdater.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/redstone/NeighborUpdater.java
++++ b/net/minecraft/world/level/redstone/NeighborUpdater.java
+@@ -42,10 +42,12 @@ public interface NeighborUpdater {
+     static void executeShapeUpdate(
+         LevelAccessor level, Direction direction, BlockPos pos, BlockPos neighborPos, BlockState neighborState, int flags, int recursionLeft
+     ) {
+         // CraftBukkit start
+         if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
++            if (!org.lighter.network.EventShortCircuitGuard.canSkipBlockPhysics()) { // Lighter - short-circuit CraftBlock alloc
+             org.bukkit.event.block.BlockPhysicsEvent event = new org.bukkit.event.block.BlockPhysicsEvent(
+                 org.bukkit.craftbukkit.block.CraftBlock.at(serverLevel, pos),
+                 org.bukkit.craftbukkit.block.data.CraftBlockData.fromData(neighborState),
+                 org.bukkit.craftbukkit.block.CraftBlock.at(serverLevel, neighborPos)
+             );
+             serverLevel.getCraftServer().getPluginManager().callEvent(event);
+             if (event.isCancelled()) {
+                 return;
+             }
++            } // Lighter end
+         }
+         // CraftBukkit end
+diff --git a/net/minecraft/world/level/material/FlowingFluid.java b/net/minecraft/world/level/material/FlowingFluid.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/material/FlowingFluid.java
++++ b/net/minecraft/world/level/material/FlowingFluid.java
+@@ -215,12 +215,14 @@ public abstract class FlowingFluid extends Fluid {
+     protected void spreadTo(LevelAccessor level, BlockPos pos, BlockState blockState, Direction direction, FluidState fluidState) {
+         // CraftBukkit start
+         if (level instanceof net.minecraft.world.level.Level realLevel) {
++            if (!org.lighter.network.EventShortCircuitGuard.canSkipBlockFromTo()) { // Lighter - short-circuit CraftBlock alloc
+             org.bukkit.block.Block source = org.bukkit.craftbukkit.block.CraftBlock.at(realLevel, pos.relative(direction.getOpposite()));
+             org.bukkit.event.block.BlockFromToEvent event = new org.bukkit.event.block.BlockFromToEvent(
+                 source, org.bukkit.craftbukkit.block.CraftBlock.notchToBlockFace(direction)
+             );
+             realLevel.getCraftServer().getPluginManager().callEvent(event);
+             if (event.isCancelled()) {
+                 return;
+             }
++            } // Lighter end
+         }
+         // CraftBukkit end
+diff --git a/org/bukkit/event/HandlerList.java b/org/bukkit/event/HandlerList.java
+index 0000000..1111111 100644
+--- a/org/bukkit/event/HandlerList.java
++++ b/org/bukkit/event/HandlerList.java
+@@ -45,6 +45,7 @@ public class HandlerList {
+             for (HandlerList h : allLists) {
+                 h.bake();
+             }
+         }
++        org.lighter.network.EventShortCircuitGuard.refresh(); // Lighter - recompute volatile listener flags
+     }
+diff --git a/org/bukkit/plugin/SimplePluginManager.java b/org/bukkit/plugin/SimplePluginManager.java
+index 0000000..1111111 100644
+--- a/org/bukkit/plugin/SimplePluginManager.java
++++ b/org/bukkit/plugin/SimplePluginManager.java
+@@ -640,6 +640,7 @@ public final class SimplePluginManager implements PluginManager {
+     public void registerEvents(Listener listener, Plugin plugin) {
+         // ... existing registration
+         for (Map.Entry<Class<? extends Event>, Set<RegisteredListener>> entry : plugin.getPluginLoader().createRegisteredListeners(listener, plugin).entrySet()) {
+             getEventListeners(getRegistrationClass(entry.getKey())).registerAll(entry.getValue());
+         }
++        org.lighter.network.EventShortCircuitGuard.refresh(); // Lighter - recompute volatile listener flags
+     }

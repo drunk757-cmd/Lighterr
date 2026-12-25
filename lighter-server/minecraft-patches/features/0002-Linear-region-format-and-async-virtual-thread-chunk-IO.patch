@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lighter Engine <lighter@localhost>
+Date: Mon, 14 Dec 2026 21:01:00 +0530
+Subject: [PATCH 0002/0006] Linear region format (.linear) and async virtual-thread chunk I/O
+
+
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+@@ -22,6 +22,7 @@ public class RegionFileStorage implements AutoCloseable {
+     public static final String ANVIL_EXTENSION = ".mca";
++    public static final String LINEAR_EXTENSION = ".linear"; // Lighter
+     private static final int MAX_CACHE_SIZE = 256;
+     public final Long2ObjectLinkedOpenHashMap<RegionFile> regionCache = new Long2ObjectLinkedOpenHashMap<>();
++    private final Long2ObjectLinkedOpenHashMap<org.lighter.storage.LinearRegionFile> lighter$linearCache = new Long2ObjectLinkedOpenHashMap<>(); // Lighter
+     private final RegionStorageInfo info;
+     private final Path folder;
+     private final boolean sync;
+@@ -34,6 +35,88 @@ public class RegionFileStorage implements AutoCloseable {
+         this.sync = sync;
+     }
+ 
++    // Lighter start - .linear v2 region lookup with .mca read fallback & migration
++    private boolean lighter$useLinear() {
++        return "linear".equalsIgnoreCase(org.lighter.LighterConfig.storageFormat);
++    }
++
++    @Nullable
++    private synchronized org.lighter.storage.LinearRegionFile lighter$getLinearRegionFile(ChunkPos chunkPos, boolean createIfMissing) throws IOException {
++        long key = ChunkPos.asLong(chunkPos.getRegionX(), chunkPos.getRegionZ());
++        org.lighter.storage.LinearRegionFile cached = this.lighter$linearCache.getAndMoveToFirst(key);
++        if (cached != null) {
++            return cached;
++        }
++        Path linearPath = this.folder.resolve("r." + chunkPos.getRegionX() + "." + chunkPos.getRegionZ() + LINEAR_EXTENSION);
++        if (!createIfMissing && !java.nio.file.Files.exists(linearPath)) {
++            return null;
++        }
++        if (this.lighter$linearCache.size() >= MAX_CACHE_SIZE) {
++            this.lighter$linearCache.removeLast().close();
++        }
++        FileUtil.createDirectoriesSafe(this.folder);
++        org.lighter.storage.LinearRegionFile linear = new org.lighter.storage.LinearRegionFile(linearPath);
++        this.lighter$linearCache.putAndMoveToFirst(key, linear);
++        return linear;
++    }
++
++    private synchronized void lighter$tryDeleteMigratedMca(ChunkPos chunkPos) {
++        if (!org.lighter.LighterConfig.storageDeleteMcaAfterConvert) {
++            return;
++        }
++        long key = ChunkPos.asLong(chunkPos.getRegionX(), chunkPos.getRegionZ());
++        RegionFile mca = this.regionCache.remove(key);
++        if (mca != null) {
++            try {
++                mca.close();
++            } catch (IOException ignored) {}
++        }
++        Path mcaPath = this.folder.resolve("r." + chunkPos.getRegionX() + "." + chunkPos.getRegionZ() + ANVIL_EXTENSION);
++        try {
++            java.nio.file.Files.deleteIfExists(mcaPath);
++        } catch (IOException ignored) {}
++    }
++    // Lighter end
++
+     private RegionFile getRegionFile(ChunkPos chunkPos) throws IOException {
+         long l = ChunkPos.asLong(chunkPos.getRegionX(), chunkPos.getRegionZ());
+         RegionFile regionFile = this.regionCache.getAndMoveToFirst(l);
+@@ -55,6 +138,20 @@ public class RegionFileStorage implements AutoCloseable {
+ 
+     @Nullable
+     public CompoundTag read(ChunkPos chunkPos) throws IOException {
++        // Lighter start - read .linear first, fall back to .mca if .linear does not yet exist
++        if (this.lighter$useLinear()) {
++            org.lighter.storage.LinearRegionFile linear = this.lighter$getLinearRegionFile(chunkPos, false);
++            if (linear != null) {
++                try (DataInputStream in = linear.getChunkDataInputStream(chunkPos)) {
++                    if (in != null) {
++                        return NbtIo.read(in);
++                    }
++                }
++            }
++            Path mcaPath = this.folder.resolve("r." + chunkPos.getRegionX() + "." + chunkPos.getRegionZ() + ANVIL_EXTENSION);
++            if (!java.nio.file.Files.exists(mcaPath)) {
++                return null;
++            }
++        }
++        // Lighter end
+         RegionFile regionFile = this.getRegionFile(chunkPos);
+ 
+         CompoundTag var4;
+@@ -78,6 +175,18 @@ public class RegionFileStorage implements AutoCloseable {
+     }
+ 
+     protected void write(ChunkPos chunkPos, @Nullable CompoundTag chunkData) throws IOException {
++        // Lighter start - write to .linear when enabled
++        if (this.lighter$useLinear()) {
++            org.lighter.storage.LinearRegionFile linear = this.lighter$getLinearRegionFile(chunkPos, chunkData != null);
++            if (linear != null) {
++                if (chunkData == null) {
++                    linear.clear(chunkPos);
++                } else {
++                    try (DataOutputStream out = linear.getChunkDataOutputStream(chunkPos)) {
++                        NbtIo.write(chunkData, out);
++                    }
++                    this.lighter$tryDeleteMigratedMca(chunkPos);
++                }
++            }
++            return;
++        }
++        // Lighter end
+         RegionFile regionFile = this.getRegionFile(chunkPos);
+         if (chunkData == null) {
+             regionFile.clear(chunkPos);
+@@ -91,6 +200,15 @@ public class RegionFileStorage implements AutoCloseable {
+ 
+     @Override
+     public void close() throws IOException {
++        // Lighter start - close cached .linear region files
++        ExceptionCollector<IOException> collector = new ExceptionCollector<>();
++        for (org.lighter.storage.LinearRegionFile linear : this.lighter$linearCache.values()) {
++            try {
++                linear.close();
++            } catch (IOException ex) {
++                collector.add(ex);
++            }
++        }
++        this.lighter$linearCache.clear();
++        // Lighter end
+         ExceptionCollector<IOException> exceptionCollector = new ExceptionCollector<>();
+         for (RegionFile regionFile : this.regionCache.values()) {
+             try {
+@@ -98,12 +216,24 @@ public class RegionFileStorage implements AutoCloseable {
+             } catch (IOException var5) {
+                 exceptionCollector.add(var5);
+             }
+         }
++        collector.throwIfPresent();
+         exceptionCollector.throwIfPresent();
+     }
+ 
+     public void flush() throws IOException {
++        // Lighter start - flush .linear region files
++        for (org.lighter.storage.LinearRegionFile linear : this.lighter$linearCache.values()) {
++            linear.flush();
++        }
++        // Lighter end
+         for (RegionFile regionFile : this.regionCache.values()) {
+             regionFile.flush();
+         }
+     }
+diff --git a/net/minecraft/world/level/chunk/storage/IOWorker.java b/net/minecraft/world/level/chunk/storage/IOWorker.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/chunk/storage/IOWorker.java
++++ b/net/minecraft/world/level/chunk/storage/IOWorker.java
+@@ -120,6 +120,24 @@ public class IOWorker implements ChunkScanAccess, AutoCloseable {
+     }
+ 
+     public CompletableFuture<Optional<CompoundTag>> loadAsync(ChunkPos chunkPos) {
++        // Lighter start - offload region read + Zstd decompression onto bounded Virtual Threads
++        if (org.lighter.LighterConfig.asyncVirtualThreadChunkIo) {
++            IOWorker.PendingStore pending = this.pendingWrites.get(chunkPos);
++            if (pending != null) {
++                return CompletableFuture.completedFuture(Optional.ofNullable(pending.data));
++            }
++            return org.lighter.storage.AsyncChunkIOExecutor.submitRead(() -> {
++                try {
++                    IOWorker.PendingStore latest = this.pendingWrites.get(chunkPos);
++                    if (latest != null) {
++                        return Optional.ofNullable(latest.data);
++                    }
++                    return Optional.ofNullable(this.storage.read(chunkPos));
++                } catch (IOException ex) {
++                    throw new java.io.UncheckedIOException(ex);
++                }
++            });
++        }
++        // Lighter end
+         return this.submitTask(() -> {
+             IOWorker.PendingStore pendingStore = this.pendingWrites.get(chunkPos);
+             if (pendingStore != null) {
+@@ -145,6 +163,16 @@ public class IOWorker implements ChunkScanAccess, AutoCloseable {
+     }
+ 
+     public CompletableFuture<Void> store(ChunkPos chunkPos, @Nullable CompoundTag chunkData) {
++        // Lighter start - offload chunk NBT serialization + .linear write onto bounded Virtual Threads
++        if (org.lighter.LighterConfig.asyncVirtualThreadChunkIo) {
++            this.pendingWrites.compute(chunkPos, (pos, existing) -> new IOWorker.PendingStore(chunkData));
++            return org.lighter.storage.AsyncChunkIOExecutor.submitWrite(() -> {
++                IOWorker.PendingStore pending = this.pendingWrites.get(chunkPos);
++                if (pending != null && pending.data == chunkData) {
++                    this.storage.write(chunkPos, chunkData);
++                    this.pendingWrites.remove(chunkPos, pending);
++                }
++            });
++        }
++        // Lighter end
+         return this.submitTask(() -> {
+             IOWorker.PendingStore pendingStore = this.pendingWrites.computeIfAbsent(chunkPos, pos -> new IOWorker.PendingStore(chunkData));
+             pendingStore.data = chunkData;
+diff --git a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
++++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+@@ -185,6 +185,15 @@ public record SerializableChunkData(
+                 levelChunk.setLoaded(true);
+                 // Lighter: main-thread LevelChunk assembly ensures OffHeapBitStorage & OffHeapDataLayer
+                 // are populated cleanly and SharedChunkPacketCache starts dirty until first send.
++                levelChunk.lighter$getPacketCache().markDirty();
+             }
+         }
+         return chunkAccess;
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -980,6 +980,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             this.saveAllChunks(false, true, false);
+         }
++        org.lighter.storage.AsyncChunkIOExecutor.shutdown(); // Lighter - drain virtual-thread chunk I/O
+ 
+         for (ServerLevel serverLevel : this.getAllLevels()) {
+             if (serverLevel != null) {

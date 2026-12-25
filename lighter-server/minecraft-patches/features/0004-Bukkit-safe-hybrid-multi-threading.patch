@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lighter Engine <lighter@localhost>
+Date: Mon, 15 Dec 2026 09:22:00 +0530
+Subject: [PATCH 0004/0006] Bukkit-safe hybrid multi-threading
+
+
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -201,6 +201,12 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+     public org.lighter.spatial.LighterSpatialGrid lighter$getSpatialGrid() {
+         return this.lighter$spatialGrid;
+     }
++    // Lighter start - reusable primitive tick snapshot
++    private final org.lighter.threading.WorldTickSnapshot lighter$tickSnapshot = new org.lighter.threading.WorldTickSnapshot();
++    public org.lighter.threading.WorldTickSnapshot lighter$getTickSnapshot() {
++        return this.lighter$tickSnapshot;
++    }
++    // Lighter end
+ 
+     // Paper - chunk tracking
+     final class EntityCallbacks implements LevelCallback<Entity> {
+@@ -745,6 +751,14 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+             this.fluidTicks.tick(this.getGameTime(), 65536, this::tickFluid);
+             profilerFiller.pop();
+         }
++        org.lighter.threading.ParallelFluidSolver.applyPendingTransitions(this); // Lighter - apply pre-computed fluid transitions on main thread
++
++        // Lighter start - capture zero-allocation primitive snapshot & run parallel broadphase collisions
++        if (org.lighter.LighterConfig.threadingEnabled) {
++            this.lighter$tickSnapshot.beginTick(this);
++            this.entityTickList.forEach(this.lighter$tickSnapshot::captureEntity);
++            org.lighter.threading.ParallelEntityCompute.computeCollisionsParallel(this.lighter$tickSnapshot, this.lighter$spatialGrid);
++        }
++        // Lighter end
+ 
+         profilerFiller.popPush("raid");
+         if (flag) {
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -3210,6 +3210,12 @@ public abstract class LivingEntity extends Entity implements Attackable {
+     protected void pushEntities() {
++        // Lighter start - apply pre-computed parallel AABB push deltas on main thread
++        if (this.level() instanceof net.minecraft.server.level.ServerLevel serverLevel
++            && org.lighter.threading.ParallelEntityCompute.applyPrecomputedPush(this, serverLevel.lighter$getTickSnapshot())) {
++            return;
++        }
++        // Lighter end
+         if (this.level().isClientSide()) {
+             this.level().getEntities(EntityTypeTest.forClass(Player.class), this.getBoundingBox(), EntitySelector.pushableBy(this))
+                 .forEach(this::doPush);
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -981,6 +981,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         }
+         org.lighter.storage.AsyncChunkIOExecutor.shutdown(); // Lighter - drain virtual-thread chunk I/O
++        org.lighter.threading.LighterComputePool.shutdown(); // Lighter - drain ForkJoin compute pool
+ 
+         for (ServerLevel serverLevel : this.getAllLevels()) {
+             if (serverLevel != null) {

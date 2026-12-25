@@ -1,0 +1,82 @@
+name: Build Lighter 1.21.11 Paperclip
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout Lighter overlay
+        uses: actions/checkout@v4
+        with:
+          path: lighter-src
+
+      - name: Setup Temurin Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Clone upstream Leaf (ver/1.21.11)
+        run: |
+          git clone --branch ver/1.21.11 --depth 1 https://github.com/Winds-Studio/Leaf.git leaf-upstream
+          git -C leaf-upstream config user.name "Lighter CI"
+          git -C leaf-upstream config user.email "lighter-ci@users.noreply.github.com"
+
+      - name: Integrate Lighter sources, patches, and build.gradle.kts overlay
+        run: |
+          set -euo pipefail
+          mkdir -p leaf-upstream/leaf-server/src/main/java/org
+          cp -r lighter-src/lighter-server/src/main/java/org/lighter leaf-upstream/leaf-server/src/main/java/org/
+
+          mkdir -p leaf-upstream/leaf-server/minecraft-patches/features
+          for p in \
+            0001-Off-heap-chunk-palettes-shared-packet-cache-and-CoW-.patch \
+            0002-Linear-region-format-and-async-virtual-thread-chunk-IO.patch \
+            0003-Zero-allocation-Netty-and-O1-spatial-entity-tracking.patch \
+            0004-Bukkit-safe-hybrid-multi-threading.patch \
+            0005-Engine-physics-tick-loop-and-tick-engine-optimizations.patch \
+            0006-Built-in-bot-benchmark-suite-and-metrics.patch
+          do
+            cp "lighter-src/lighter-server/minecraft-patches/features/$p" "leaf-upstream/leaf-server/minecraft-patches/features/lighter-$p"
+          done
+
+          cat >> leaf-upstream/leaf-server/build.gradle.kts <<'EOF'
+
+          // --- Lighter 1.21.11 Overlay ---
+          EOF
+          cat lighter-src/lighter-server/build.gradle.kts >> leaf-upstream/leaf-server/build.gradle.kts
+
+      - name: Apply patches and build Paperclip jar
+        working-directory: leaf-upstream
+        env:
+          GRADLE_OPTS: "-Xmx6g -XX:+UseG1GC"
+        run: |
+          chmod +x gradlew
+          ./gradlew applyAllPatches createMojmapPaperclipJar --no-daemon
+
+      - name: Verify Paperclip jar output
+        run: |
+          JAR_PATH=$(find leaf-upstream/leaf-server/build/libs -maxdepth 1 -name "*paperclip*.jar" | head -n 1)
+          if [ -z "$JAR_PATH" ]; then
+            echo "No Paperclip jar found!"
+            exit 1
+          fi
+          ls -lh "$JAR_PATH"
+          echo "LIGHTER_JAR=$JAR_PATH" >> "$GITHUB_ENV"
+
+      - name: Upload Lighter Paperclip Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighter-paperclip-1.21.11
+          path: ${{ env.LIGHTER_JAR }}
+          retention-days: 14

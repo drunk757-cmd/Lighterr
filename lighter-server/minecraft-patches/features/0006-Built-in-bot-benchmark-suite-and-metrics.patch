@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lighter Engine <lighter@localhost>
+Date: Mon, 15 Dec 2026 09:41:00 +0530
+Subject: [PATCH 0006/0006] Built-in bot benchmark suite and metrics
+
+
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 0000000..1111111 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -225,6 +225,7 @@ public class Commands {
+         if (selection.includeIntegrated) {
+             PublishCommand.register(this.dispatcher);
+         }
++        org.lighter.command.LighterCommand.register(this.dispatcher); // Lighter - /lighter metrics, reload, bot
+ 
+         // Paper start - Vanilla command verification
+         if (this.dispatcher.getRoot().getChildren().isEmpty()) {
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -976,6 +976,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         this.getConnection().stop();
++        org.lighter.benchmark.LighterBotManager.clearBots(this); // Lighter - disconnect benchmark bots before saving
+         if (this.playerList != null) {
+             LOGGER.info("Saving players");
+             this.playerList.saveAll();
+@@ -1619,6 +1620,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         this.getConnection().tick();
+         profilerFiller.popPush("players");
+         this.playerList.tick();
++        org.lighter.benchmark.LighterBotManager.tickBots(); // Lighter - tick simulated benchmark bots
+         org.lighter.network.PacketCoalescingManager.flushAll(); // Lighter - single coalesced flush per active socket
+         profilerFiller.pop();
+     }

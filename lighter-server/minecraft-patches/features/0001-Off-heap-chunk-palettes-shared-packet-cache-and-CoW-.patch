@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lighter Engine <lighter@localhost>
+Date: Mon, 14 Dec 2026 20:45:00 +0530
+Subject: [PATCH 0001/0006] Off-heap chunk palettes, shared packet cache, and CoW player state
+
+
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -165,6 +165,8 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+         }
+         // Paper end - initialize global and world-defaults configuration
+ 
++        org.lighter.LighterConfig.init(new java.io.File(".")); // Lighter - load lighter.yml
++
+         this.setPvpAllowed(dedicatedserverproperties.pvp);
+         this.setFlightAllowed(dedicatedserverproperties.allowFlight);
+         this.setMotd(dedicatedserverproperties.motd);
+diff --git a/net/minecraft/world/level/chunk/PalettedContainer.java b/net/minecraft/world/level/chunk/PalettedContainer.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/chunk/PalettedContainer.java
++++ b/net/minecraft/world/level/chunk/PalettedContainer.java
+@@ -120,6 +120,14 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+         this.data = this.createOrReuseData(null, 0);
+     }
+ 
++    // Lighter start - off-heap lifecycle cleanup
++    public void lighter$releaseOffHeap() {
++        if (this.data != null && this.data.storage() instanceof org.lighter.memory.OffHeapBitStorage offHeap) {
++            offHeap.close();
++        }
++    }
++    // Lighter end
++
+     private PalettedContainer.Data<T> createOrReuseData(@Nullable PalettedContainer.Data<T> data, int id) {
+         PalettedContainer.Configuration<T> configuration = this.strategy.getConfiguration(this.registry, id);
+         return data != null && configuration.equals(data.configuration())
+@@ -134,6 +142,11 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+         PalettedContainer.Data<T> oldData = this.data;
+         PalettedContainer.Data<T> newData = this.createOrReuseData(oldData, bits);
+         newData.copyFrom(oldData.palette(), oldData.storage());
++        // Lighter start - close replaced off-heap storage immediately on resize
++        if (oldData != newData && oldData.storage() instanceof org.lighter.memory.OffHeapBitStorage offHeap) {
++            offHeap.close();
++        }
++        // Lighter end
+         this.data = newData;
+         return newData.palette().idFor(value);
+     }
+@@ -365,7 +378,7 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+             BitStorage bitStorage = (BitStorage)(bits == 0
+                 ? new ZeroBitStorage(this.size())
+-                : new SimpleBitStorage(bits, this.size()));
++                : org.lighter.memory.OffHeapBitStorage.createOrFallback(bits, this.size(), null)); // Lighter - off-heap palette storage
+             Palette<T> palette = this.factory.create(bits, registry, paletteResize, List.of());
+             return new PalettedContainer.Data<>(this, bitStorage, palette);
+         }
+@@ -375,7 +388,7 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+             BitStorage bitStorage = (BitStorage)(bits == 0
+                 ? new ZeroBitStorage(this.size())
+-                : new SimpleBitStorage(bits, this.size(), data));
++                : org.lighter.memory.OffHeapBitStorage.createOrFallback(bits, this.size(), data)); // Lighter - off-heap palette storage
+             Palette<T> palette = this.factory.create(bits, registry, paletteResize, values);
+             return new PalettedContainer.Data<>(this, bitStorage, palette);
+         }
+diff --git a/net/minecraft/world/level/chunk/LevelChunkSection.java b/net/minecraft/world/level/chunk/LevelChunkSection.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/chunk/LevelChunkSection.java
++++ b/net/minecraft/world/level/chunk/LevelChunkSection.java
+@@ -28,6 +28,15 @@ public class LevelChunkSection {
+         this.biomes = biomes;
+     }
+ 
++    // Lighter start - off-heap cleanup hook
++    public void lighter$releaseOffHeap() {
++        this.states.lighter$releaseOffHeap();
++        if (this.biomes instanceof PalettedContainer<?> biomeContainer) {
++            biomeContainer.lighter$releaseOffHeap();
++        }
++    }
++    // Lighter end
++
+     public BlockState getBlockState(int x, int y, int z) {
+         return this.states.get(x, y, z);
+     }
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 0000000..1111111 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -78,6 +78,12 @@ public class LevelChunk extends ChunkAccess {
+     private final Map<BlockPos, LevelChunk.RebindableTickingBlockEntityWrapper> tickersInLevel = Maps.newHashMap();
+     public boolean loaded;
+     public final ServerLevel level;
++    // Lighter start - zero-copy shared chunk packet cache
++    private final org.lighter.network.SharedChunkPacketCache lighter$packetCache = new org.lighter.network.SharedChunkPacketCache();
++    public org.lighter.network.SharedChunkPacketCache lighter$getPacketCache() {
++        return this.lighter$packetCache;
++    }
++    // Lighter end
+ 
+     public LevelChunk(Level level, ChunkPos pos) {
+         this(level, pos, UpgradeData.EMPTY, new LevelChunkTicks<>(), new LevelChunkTicks<>(), 0L, null, null, null);
+@@ -315,6 +321,7 @@ public class LevelChunk extends ChunkAccess {
+             if (blockState == state) {
+                 return null;
+             } else {
++                this.lighter$packetCache.markDirty(); // Lighter - invalidate shared packet cache
+                 Block block = state.getBlock();
+                 this.heightmaps.get(Heightmap.Types.MOTION_BLOCKING).update(i, y, i2, state);
+                 this.heightmaps.get(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES).update(i, y, i2, state);
+@@ -645,6 +652,12 @@ public class LevelChunk extends ChunkAccess {
+     // Paper start - chunk unload callback
+     public void unloadCallback() {
+         org.bukkit.Server server = this.level.getCraftServer();
++        // Lighter start - release native off-heap chunk palettes & cached packet ByteBuf
++        this.lighter$packetCache.release();
++        for (LevelChunkSection section : this.sections) {
++            if (section != null) section.lighter$releaseOffHeap();
++        }
++        // Lighter end
+         org.bukkit.Chunk bukkitChunk = this.getBukkitChunk();
+         if (bukkitChunk != null) {
+             server.getPluginManager().callEvent(new org.bukkit.event.world.ChunkUnloadEvent(bukkitChunk, this.isUnsaved()));
+diff --git a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+index 0000000..1111111 100644
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+@@ -26,7 +26,7 @@ public class ClientboundLevelChunkPacketData {
+     private static final int TWO_MEGABYTES = 2097152;
+     private final CompoundTag heightmaps;
+-    private final byte[] buffer;
++    private final io.netty.buffer.ByteBuf lighter$cachedSlice; // Lighter - pooled direct ByteBuf slice
+     private final List<ClientboundLevelChunkPacketData.BlockEntityInfo> blockEntitiesData;
+ 
+     public ClientboundLevelChunkPacketData(LevelChunk levelChunk) {
+@@ -35,8 +35,12 @@ public class ClientboundLevelChunkPacketData {
+             if (entry.getValue().shouldSendToClient()) {
+                 this.heightmaps.put(entry.getKey().getSerializationKey(), new LongArrayTag(entry.getValue().getRawData()));
+             }
+         }
+ 
+-        this.buffer = new byte[calculateChunkSize(levelChunk)];
+-        extractChunkData(new FriendlyByteBuf(this.getWriteBuffer()), levelChunk);
++        // Lighter start - zero-copy retained slice from LevelChunk SharedChunkPacketCache
++        this.lighter$cachedSlice = levelChunk.lighter$getPacketCache().getOrBuildRetained(
++            buf -> extractChunkData(new FriendlyByteBuf(buf), levelChunk)
++        );
++        // Lighter end
+         this.blockEntitiesData = Lists.newArrayList();
+ 
+         for (Entry<BlockPos, BlockEntity> entry2 : levelChunk.getBlockEntities().entrySet()) {
+@@ -52,9 +56,14 @@ public class ClientboundLevelChunkPacketData {
+     public void write(FriendlyByteBuf buffer) {
+         buffer.writeNbt(this.heightmaps);
+-        buffer.writeVarInt(this.buffer.length);
+-        buffer.writeBytes(this.buffer);
++        // Lighter start - write retained direct ByteBuf slice and release
++        try {
++            buffer.writeVarInt(this.lighter$cachedSlice.readableBytes());
++            buffer.writeBytes(this.lighter$cachedSlice, this.lighter$cachedSlice.readerIndex(), this.lighter$cachedSlice.readableBytes());
++        } finally {
++            io.netty.util.ReferenceCountUtil.safeRelease(this.lighter$cachedSlice);
++        }
++        // Lighter end
+         buffer.writeCollection(this.blockEntitiesData, (buf, info) -> info.write(buf));
+     }
+diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/ServerStatsCounter.java
+index 0000000..1111111 100644
+--- a/net/minecraft/stats/ServerStatsCounter.java
++++ b/net/minecraft/stats/ServerStatsCounter.java
+@@ -29,6 +29,15 @@ public class ServerStatsCounter extends StatsCounter {
+     private final MinecraftServer server;
+     private final File file;
+     private final Set<Stat<?>> dirty = Sets.newHashSet();
++    // Lighter start - Copy-on-Write lazy stats map allocation
++    private boolean lighter$cowInitialized = false;
++    private void lighter$ensureMutable() {
++        if (!this.lighter$cowInitialized && org.lighter.LighterConfig.cowPlayerState) {
++            this.stats = new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>(this.stats);
++            this.lighter$cowInitialized = true;
++        }
++    }
++    // Lighter end
+ 
+     public ServerStatsCounter(MinecraftServer server, File file) {
+         this.server = server;
+         this.file = file;
++        if (org.lighter.LighterConfig.cowPlayerState) {
++            this.stats = it.unimi.dsi.fastutil.objects.Object2IntMaps.emptyMap();
++        }
+         if (file.isFile()) {
+             try {
+                 this.parseLocal(server.getFixerUpper(), FileUtils.readFileToString(file));
+@@ -52,6 +61,7 @@ public class ServerStatsCounter extends StatsCounter {
+     @Override
+     public void setValue(Player player, Stat<?> stat, int value) {
++        this.lighter$ensureMutable(); // Lighter
+         super.setValue(player, stat, value);
+         this.dirty.add(stat);
+     }
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -42,7 +42,8 @@ public class PlayerAdvancements {
+     private final Path playerSavePath;
+     private AdvancementTree tree;
+-    private final Map<AdvancementHolder, AdvancementProgress> progress = new LinkedHashMap<>();
++    private Map<AdvancementHolder, AdvancementProgress> progress = org.lighter.LighterConfig.cowPlayerState ? java.util.Collections.emptyMap() : new LinkedHashMap<>(); // Lighter - CoW empty map
++    private boolean lighter$cowMutable = !org.lighter.LighterConfig.cowPlayerState;
+     private final Set<AdvancementHolder> visible = new HashSet<>();
+     private final Set<AdvancementHolder> progressChanged = new HashSet<>();
+     private final Set<AdvancementNode> rootsToUpdate = new HashSet<>();
+@@ -210,6 +211,10 @@ public class PlayerAdvancements {
+     private void startProgress(AdvancementHolder advancement, AdvancementProgress advancementProgress) {
++        if (!this.lighter$cowMutable) {
++            this.progress = new LinkedHashMap<>(this.progress);
++            this.lighter$cowMutable = true;
++        }
+         advancementProgress.update(this.tree.get(advancement).advancement().requirements());
+         this.progress.put(advancement, advancementProgress);
+     }
+diff --git a/net/minecraft/stats/ServerRecipeBook.java b/net/minecraft/stats/ServerRecipeBook.java
+index 0000000..1111111 100644
+--- a/net/minecraft/stats/ServerRecipeBook.java
++++ b/net/minecraft/stats/ServerRecipeBook.java
+@@ -24,6 +24,18 @@ public class ServerRecipeBook extends RecipeBook {
+     private static final Logger LOGGER = LogUtils.getLogger();
+     private final ServerRecipeBook.DisplayResolver displayResolver;
++    // Lighter start - CoW empty recipe sets until first recipe unlock
++    private boolean lighter$cowMutable = !org.lighter.LighterConfig.cowPlayerState;
++    {
++        if (org.lighter.LighterConfig.cowPlayerState) {
++            this.known = java.util.Collections.emptySet();
++            this.highlight = java.util.Collections.emptySet();
++        }
++    }
++    private void lighter$ensureMutable() {
++        if (!this.lighter$cowMutable) {
++            this.known = new java.util.HashSet<>(this.known);
++            this.highlight = new java.util.HashSet<>(this.highlight);
++            this.lighter$cowMutable = true;
++        }
++    }
++    // Lighter end
+ 
+     public int addRecipes(Collection<RecipeHolder<?>> recipes, ServerPlayer player) {
++        this.lighter$ensureMutable(); // Lighter
+         List<ClientboundRecipeBookAddPacket.Entry> list = Lists.newArrayList();
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index 0000000..1111111 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -165,6 +165,8 @@ public class ChunkMap extends ChunkStorage implements ChunkHolder.PlayerProvider
+     private int serverViewDistance;
++    private int lighter$configuredViewDistance = -1;
++    private int lighter$configuredSimDistance = -1;
+     private final WorldGenContext worldGenContext;
+ 
+     public ChunkMap(
+@@ -420,6 +422,25 @@ public class ChunkMap extends ChunkStorage implements ChunkHolder.PlayerProvider
+     protected void tick(BooleanSupplier hasTimeLeft) {
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("poi");
+         this.poiManager.tick(hasTimeLeft);
++        // Lighter start - dynamic per-player view & simulation distance governor
++        if ((this.level.getGameTime() & 31L) == 0L && org.lighter.LighterConfig.dynamicDistanceGovernor) {
++            if (this.lighter$configuredViewDistance < 0) {
++                this.lighter$configuredViewDistance = this.serverViewDistance;
++                this.lighter$configuredSimDistance = this.distanceManager.simulationDistance;
++            }
++            int players = this.level.getServer().getPlayerCount();
++            int targetView = org.lighter.chunk.DynamicDistanceGovernor.computeEffectiveViewDistance(this.lighter$configuredViewDistance, players);
++            int targetSim = org.lighter.chunk.DynamicDistanceGovernor.computeEffectiveSimulationDistance(this.lighter$configuredSimDistance, players);
++            if (targetView != this.serverViewDistance) {
++                this.setServerViewDistance(targetView);
++            }
++            if (targetSim != this.distanceManager.simulationDistance) {
++                this.distanceManager.updateSimulationDistance(targetSim);
++            }
++        }
++        // Lighter end
+         profilerFiller.popPush("chunk_unload");
+         if (!hasTimeLeft.getAsBoolean()) {
+             this.processUnloads(hasTimeLeft);
