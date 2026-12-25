@@ -21,7 +21,7 @@ index 0000000..1111111 100644
  
      // Paper - chunk tracking
      final class EntityCallbacks implements LevelCallback<Entity> {
-@@ -745,6 +751,14 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+@@ -745,6 +751,15 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
              this.fluidTicks.tick(this.getGameTime(), 65536, this::tickFluid);
              profilerFiller.pop();
          }
@@ -41,7 +41,7 @@ diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/
 index 0000000..1111111 100644
 --- a/net/minecraft/world/entity/LivingEntity.java
 +++ b/net/minecraft/world/entity/LivingEntity.java
-@@ -3210,6 +3210,12 @@ public abstract class LivingEntity extends Entity implements Attackable {
+@@ -3210,4 +3210,10 @@ public abstract class LivingEntity extends Entity implements Attackable {
      protected void pushEntities() {
 +        // Lighter start - apply pre-computed parallel AABB push deltas on main thread
 +        if (this.level() instanceof net.minecraft.server.level.ServerLevel serverLevel
@@ -56,7 +56,7 @@ diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/Mi
 index 0000000..1111111 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -981,6 +981,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -981,5 +981,6 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
          }
          org.lighter.storage.AsyncChunkIOExecutor.shutdown(); // Lighter - drain virtual-thread chunk I/O
 +        org.lighter.threading.LighterComputePool.shutdown(); // Lighter - drain ForkJoin compute pool

@@ -8,14 +8,14 @@ diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity
 index 0000000..1111111 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
-@@ -180,6 +180,7 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
+@@ -180,5 +180,6 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
      private static final int INITIAL_AIR_SUPPLY = 300;
      public int id = ENTITY_COUNTER.incrementAndGet();
 +    public long lighter$spatialChunkKey = org.lighter.spatial.LighterSpatialGrid.UNTRACKED_KEY; // Lighter - O(1) spatial grid cell
  
      public void setPosRaw(double x, double y, double z) {
          if (this.position.x != x || this.position.y != y || this.position.z != z) {
-@@ -192,6 +193,14 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
+@@ -192,6 +193,16 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
                  this.blockPosition = new BlockPos(i, j, k);
                  this.chunkPosition = new ChunkPos(this.blockPosition);
                  this.levelCallback.onMove();
@@ -32,7 +32,7 @@ index 0000000..1111111 100644
              }
          }
      }
-@@ -2640,6 +2649,11 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
+@@ -2640,4 +2649,10 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
      public void setAirSupply(int air) {
 +        // Lighter start - short-circuit EntityAirChangeEvent when no listeners exist
 +        if (org.lighter.network.EventShortCircuitGuard.canSkipEntityAirChange()) {
@@ -90,7 +90,7 @@ diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/lev
 index 0000000..1111111 100644
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
-@@ -1210,6 +1210,27 @@ public class ChunkMap extends ChunkStorage implements ChunkHolder.PlayerProvider
+@@ -1210,4 +1210,28 @@ public class ChunkMap extends ChunkStorage implements ChunkHolder.PlayerProvider
          public void updatePlayers(List<ServerPlayer> playersList) {
 +            // Lighter start - O(1) spatial grid player lookup instead of O(N^2) player list scan
 +            if (org.lighter.LighterConfig.networkSpatialGridTracking) {
@@ -136,7 +136,7 @@ diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Conne
 index 0000000..1111111 100644
 --- a/net/minecraft/network/Connection.java
 +++ b/net/minecraft/network/Connection.java
-@@ -78,6 +78,15 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+@@ -78,9 +78,24 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
      private boolean handlingFault;
      private volatile boolean isPending = true;
      private final Queue<Consumer<Connection>> pendingActions = Queues.newConcurrentLinkedQueue();
@@ -165,7 +165,7 @@ diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/Mi
 index 0000000..1111111 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -1620,6 +1620,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -1620,5 +1620,6 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
          this.getConnection().tick();
          profilerFiller.popPush("players");
          this.playerList.tick();
@@ -176,14 +176,14 @@ diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/ne
 index 0000000..1111111 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-@@ -1410,6 +1410,8 @@ public class ServerGamePacketListenerImpl
+@@ -1410,5 +1410,6 @@ public class ServerGamePacketListenerImpl
                              if (!this.player.isChangingDimension() && this.waitingForRespawn == null) {
                                  // CraftBukkit start - fire PlayerMoveEvent
 +                                if (!org.lighter.network.EventShortCircuitGuard.canSkipPlayerMove()) { // Lighter - skip Location/CraftPlayer alloc when unlistened
                                  org.bukkit.entity.Player player = this.getCraftPlayer();
                                  org.bukkit.Location from = new org.bukkit.Location(player.getWorld(), prevX, prevY, prevZ, prevYaw, prevPitch);
                                  org.bukkit.Location to = player.getLocation().clone();
-@@ -1435,6 +1437,7 @@ public class ServerGamePacketListenerImpl
+@@ -1435,4 +1437,5 @@ public class ServerGamePacketListenerImpl
                                      }
                                  }
 +                                } // Lighter end
@@ -193,7 +193,7 @@ diff --git a/net/minecraft/world/level/redstone/NeighborUpdater.java b/net/minec
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/redstone/NeighborUpdater.java
 +++ b/net/minecraft/world/level/redstone/NeighborUpdater.java
-@@ -42,10 +42,12 @@ public interface NeighborUpdater {
+@@ -42,16 +42,18 @@ public interface NeighborUpdater {
      static void executeShapeUpdate(
          LevelAccessor level, Direction direction, BlockPos pos, BlockPos neighborPos, BlockState neighborState, int flags, int recursionLeft
      ) {
@@ -216,7 +216,7 @@ diff --git a/net/minecraft/world/level/material/FlowingFluid.java b/net/minecraf
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/material/FlowingFluid.java
 +++ b/net/minecraft/world/level/material/FlowingFluid.java
-@@ -215,12 +215,14 @@ public abstract class FlowingFluid extends Fluid {
+@@ -215,13 +215,15 @@ public abstract class FlowingFluid extends Fluid {
      protected void spreadTo(LevelAccessor level, BlockPos pos, BlockState blockState, Direction direction, FluidState fluidState) {
          // CraftBukkit start
          if (level instanceof net.minecraft.world.level.Level realLevel) {
@@ -236,7 +236,7 @@ diff --git a/org/bukkit/event/HandlerList.java b/org/bukkit/event/HandlerList.ja
 index 0000000..1111111 100644
 --- a/org/bukkit/event/HandlerList.java
 +++ b/org/bukkit/event/HandlerList.java
-@@ -45,6 +45,7 @@ public class HandlerList {
+@@ -45,5 +45,6 @@ public class HandlerList {
              for (HandlerList h : allLists) {
                  h.bake();
              }

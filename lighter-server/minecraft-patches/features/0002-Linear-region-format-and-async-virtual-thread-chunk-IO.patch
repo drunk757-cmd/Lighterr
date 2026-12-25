@@ -8,7 +8,7 @@ diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/ne
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
-@@ -22,6 +22,7 @@ public class RegionFileStorage implements AutoCloseable {
+@@ -22,6 +22,8 @@ public class RegionFileStorage implements AutoCloseable {
      public static final String ANVIL_EXTENSION = ".mca";
 +    public static final String LINEAR_EXTENSION = ".linear"; // Lighter
      private static final int MAX_CACHE_SIZE = 256;
@@ -17,7 +17,7 @@ index 0000000..1111111 100644
      private final RegionStorageInfo info;
      private final Path folder;
      private final boolean sync;
-@@ -34,6 +35,88 @@ public class RegionFileStorage implements AutoCloseable {
+@@ -34,6 +35,49 @@ public class RegionFileStorage implements AutoCloseable {
          this.sync = sync;
      }
  
@@ -67,7 +67,7 @@ index 0000000..1111111 100644
      private RegionFile getRegionFile(ChunkPos chunkPos) throws IOException {
          long l = ChunkPos.asLong(chunkPos.getRegionX(), chunkPos.getRegionZ());
          RegionFile regionFile = this.regionCache.getAndMoveToFirst(l);
-@@ -55,6 +138,20 @@ public class RegionFileStorage implements AutoCloseable {
+@@ -55,6 +138,22 @@ public class RegionFileStorage implements AutoCloseable {
  
      @Nullable
      public CompoundTag read(ChunkPos chunkPos) throws IOException {
@@ -90,7 +90,7 @@ index 0000000..1111111 100644
          RegionFile regionFile = this.getRegionFile(chunkPos);
  
          CompoundTag var4;
-@@ -78,6 +175,18 @@ public class RegionFileStorage implements AutoCloseable {
+@@ -78,6 +175,22 @@ public class RegionFileStorage implements AutoCloseable {
      }
  
      protected void write(ChunkPos chunkPos, @Nullable CompoundTag chunkData) throws IOException {
@@ -113,7 +113,7 @@ index 0000000..1111111 100644
          RegionFile regionFile = this.getRegionFile(chunkPos);
          if (chunkData == null) {
              regionFile.clear(chunkPos);
-@@ -91,6 +200,15 @@ public class RegionFileStorage implements AutoCloseable {
+@@ -91,6 +200,17 @@ public class RegionFileStorage implements AutoCloseable {
  
      @Override
      public void close() throws IOException {
@@ -131,7 +131,7 @@ index 0000000..1111111 100644
          ExceptionCollector<IOException> exceptionCollector = new ExceptionCollector<>();
          for (RegionFile regionFile : this.regionCache.values()) {
              try {
-@@ -98,12 +216,24 @@ public class RegionFileStorage implements AutoCloseable {
+@@ -98,12 +216,18 @@ public class RegionFileStorage implements AutoCloseable {
              } catch (IOException var5) {
                  exceptionCollector.add(var5);
              }
@@ -154,7 +154,7 @@ diff --git a/net/minecraft/world/level/chunk/storage/IOWorker.java b/net/minecra
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/chunk/storage/IOWorker.java
 +++ b/net/minecraft/world/level/chunk/storage/IOWorker.java
-@@ -120,6 +120,24 @@ public class IOWorker implements ChunkScanAccess, AutoCloseable {
+@@ -120,6 +120,25 @@ public class IOWorker implements ChunkScanAccess, AutoCloseable {
      }
  
      public CompletableFuture<Optional<CompoundTag>> loadAsync(ChunkPos chunkPos) {
@@ -180,7 +180,7 @@ index 0000000..1111111 100644
          return this.submitTask(() -> {
              IOWorker.PendingStore pendingStore = this.pendingWrites.get(chunkPos);
              if (pendingStore != null) {
-@@ -145,6 +163,16 @@ public class IOWorker implements ChunkScanAccess, AutoCloseable {
+@@ -145,6 +163,18 @@ public class IOWorker implements ChunkScanAccess, AutoCloseable {
      }
  
      public CompletableFuture<Void> store(ChunkPos chunkPos, @Nullable CompoundTag chunkData) {
@@ -203,7 +203,7 @@ diff --git a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java 
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
 +++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
-@@ -185,6 +185,15 @@ public record SerializableChunkData(
+@@ -185,6 +185,7 @@ public record SerializableChunkData(
                  levelChunk.setLoaded(true);
                  // Lighter: main-thread LevelChunk assembly ensures OffHeapBitStorage & OffHeapDataLayer
                  // are populated cleanly and SharedChunkPacketCache starts dirty until first send.
@@ -215,7 +215,7 @@ diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/Mi
 index 0000000..1111111 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
-@@ -980,6 +980,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -980,5 +980,6 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
              this.saveAllChunks(false, true, false);
          }
 +        org.lighter.storage.AsyncChunkIOExecutor.shutdown(); // Lighter - drain virtual-thread chunk I/O

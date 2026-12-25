@@ -8,7 +8,7 @@ diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity
 index 0000000..1111111 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
-@@ -181,6 +181,8 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
+@@ -181,7 +181,12 @@ public abstract class Entity implements SyncedDataHolder, Nameable, EntityAccess
      public int id = ENTITY_COUNTER.incrementAndGet();
      public long lighter$spatialChunkKey = org.lighter.spatial.LighterSpatialGrid.UNTRACKED_KEY; // Lighter - O(1) spatial grid cell
 +    public net.minecraft.world.level.block.state.BlockState lighter$lastSupportState; // Lighter - idle gravity skip cache
@@ -25,7 +25,7 @@ diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/
 index 0000000..1111111 100644
 --- a/net/minecraft/world/entity/LivingEntity.java
 +++ b/net/minecraft/world/entity/LivingEntity.java
-@@ -3225,7 +3225,7 @@ public abstract class LivingEntity extends Entity implements Attackable {
+@@ -3225,5 +3225,5 @@ public abstract class LivingEntity extends Entity implements Attackable {
          List<Entity> entities = this.level().getEntities(this, this.getBoundingBox(), EntitySelector.pushableBy(this));
          if (!entities.isEmpty()) {
 -            entities.forEach(this::doPush);
@@ -47,14 +47,14 @@ index 0000000..1111111 100644
      // Lighter end
  
      public void tick(BooleanSupplier hasTimeLeft) {
-@@ -753,6 +757,7 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+@@ -753,5 +757,6 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
          }
          org.lighter.threading.ParallelFluidSolver.applyPendingTransitions(this); // Lighter - apply pre-computed fluid transitions on main thread
 +        this.lighter$fallingBlockColumnCounts.clear(); // Lighter - reset per-tick falling block column counts
  
          // Lighter start - capture zero-allocation primitive snapshot & run parallel broadphase collisions
          if (org.lighter.LighterConfig.threadingEnabled) {
-@@ -910,6 +915,16 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+@@ -910,4 +915,13 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
      public void tickNonPassenger(Entity entity) {
 +        // Lighter start - Dynamic Activation Range (DAB) throttling beyond 32 blocks
 +        int dabInterval = org.lighter.physics.DynamicActivationGovernor.computeTickInterval(this, entity);
@@ -68,7 +68,7 @@ index 0000000..1111111 100644
          entity.setOldPosAndRot();
          ProfilerFiller profilerFiller = Profiler.get();
          entity.tickCount++;
-@@ -1160,6 +1175,11 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
+@@ -1160,4 +1175,9 @@ public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLe
      @Override
      public boolean addFreshEntity(Entity entity) {
 +        // Lighter start - instant spatial ItemEntity / ExperienceOrb merging before tick list insertion
@@ -82,7 +82,7 @@ diff --git a/net/minecraft/world/level/block/RedStoneWireBlock.java b/net/minecr
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/block/RedStoneWireBlock.java
 +++ b/net/minecraft/world/level/block/RedStoneWireBlock.java
-@@ -265,6 +265,11 @@ public class RedStoneWireBlock extends Block {
+@@ -265,3 +265,8 @@ public class RedStoneWireBlock extends Block {
      private void updatePowerStrength(Level level, BlockPos pos, BlockState state) {
 +        // Lighter start - iterative deduplicated Alternate Current redstone solver
 +        if (org.lighter.physics.AlternateRedstoneEngine.updateWireIterative(level, pos, state)) {
@@ -95,7 +95,7 @@ diff --git a/net/minecraft/world/level/material/FlowingFluid.java b/net/minecraf
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/material/FlowingFluid.java
 +++ b/net/minecraft/world/level/material/FlowingFluid.java
-@@ -216,6 +216,11 @@ public abstract class FlowingFluid extends Fluid {
+@@ -216,2 +216,7 @@ public abstract class FlowingFluid extends Fluid {
      protected void spreadTo(LevelAccessor level, BlockPos pos, BlockState blockState, Direction direction, FluidState fluidState) {
 +        // Lighter start - prevent synchronous chunk loads at render/simulation boundaries
 +        if (org.lighter.LighterConfig.preventFluidSyncChunkLoads && level instanceof Level real && real.getChunkIfLoaded(pos.getX() >> 4, pos.getZ() >> 4) == null) {
@@ -107,7 +107,7 @@ diff --git a/net/minecraft/world/level/lighting/LevelLightEngine.java b/net/mine
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/lighting/LevelLightEngine.java
 +++ b/net/minecraft/world/level/lighting/LevelLightEngine.java
-@@ -22,6 +22,12 @@ public class LevelLightEngine implements LevelLightEventListener {
+@@ -22,10 +22,20 @@ public class LevelLightEngine implements LevelLightEventListener {
      @Nullable
      private final LightEngine<?, ?> blockEngine;
      @Nullable
@@ -128,7 +128,7 @@ index 0000000..1111111 100644
          if (this.blockEngine != null) {
              this.blockEngine.checkBlock(pos);
          }
-@@ -42,6 +48,7 @@ public class LevelLightEngine implements LevelLightEventListener {
+@@ -42,5 +48,6 @@ public class LevelLightEngine implements LevelLightEventListener {
      @Override
      public int runLightUpdates() {
 +        this.lighter$batchPropagator.flushBatch(this); // Lighter - flush batched section updates
@@ -139,7 +139,7 @@ diff --git a/net/minecraft/world/entity/projectile/ProjectileUtil.java b/net/min
 index 0000000..1111111 100644
 --- a/net/minecraft/world/entity/projectile/ProjectileUtil.java
 +++ b/net/minecraft/world/entity/projectile/ProjectileUtil.java
-@@ -52,6 +52,13 @@ public final class ProjectileUtil {
+@@ -52,3 +52,9 @@ public final class ProjectileUtil {
      private static HitResult getHitResult(Vec3 pos, Entity projectile, Predicate<Entity> filter, Vec3 deltaMovement, Level level, float margin, ClipContext.Block clipContext) {
          Vec3 vec3 = pos.add(deltaMovement);
 -        HitResult hitResult = level.clip(new ClipContext(pos, vec3, clipContext, ClipContext.Fluid.NONE, projectile));
@@ -154,7 +154,7 @@ diff --git a/net/minecraft/world/entity/item/FallingBlockEntity.java b/net/minec
 index 0000000..1111111 100644
 --- a/net/minecraft/world/entity/item/FallingBlockEntity.java
 +++ b/net/minecraft/world/entity/item/FallingBlockEntity.java
-@@ -95,6 +95,11 @@ public class FallingBlockEntity extends Entity {
+@@ -95,2 +95,8 @@ public class FallingBlockEntity extends Entity {
      public static FallingBlockEntity fall(Level level, BlockPos pos, BlockState blockState) {
 +        // Lighter start - coalesce/cap falling blocks per column
 +        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel
@@ -167,7 +167,7 @@ diff --git a/net/minecraft/world/level/block/entity/BlockEntity.java b/net/minec
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/block/entity/BlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/BlockEntity.java
-@@ -55,6 +55,15 @@ public abstract class BlockEntity {
+@@ -55,2 +55,10 @@ public abstract class BlockEntity {
      protected final BlockPos worldPosition;
      protected boolean remove;
 +    // Lighter start - event-driven BlockEntity sleep state
@@ -182,7 +182,7 @@ diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Le
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/Level.java
 +++ b/net/minecraft/world/level/Level.java
-@@ -535,6 +535,12 @@ public abstract class Level implements LevelAccessor, AutoCloseable {
+@@ -535,6 +535,13 @@ public abstract class Level implements LevelAccessor, AutoCloseable {
              if (tickingBlockEntity.isRemoved()) {
                  iterator.remove();
              } else if (this.shouldTickBlocksAt(tickingBlockEntity.getPos())) {
@@ -200,7 +200,7 @@ diff --git a/net/minecraft/world/level/block/state/BlockBehaviour.java b/net/min
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/block/state/BlockBehaviour.java
 +++ b/net/minecraft/world/level/block/state/BlockBehaviour.java
-@@ -285,6 +285,7 @@ public abstract class BlockBehaviour implements FeatureElement {
+@@ -285,3 +285,4 @@ public abstract class BlockBehaviour implements FeatureElement {
          protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighborBlock, @Nullable Orientation orientation, boolean movedByPiston) {
 +            org.lighter.physics.BlockEntitySleepManager.wakeAtAndAround(level, pos); // Lighter - wake adjacent hoppers/furnaces
              this.getBlock().neighborChanged(state, level, pos, neighborBlock, orientation, movedByPiston);
@@ -209,7 +209,7 @@ diff --git a/net/minecraft/world/level/ServerExplosion.java b/net/minecraft/worl
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/ServerExplosion.java
 +++ b/net/minecraft/world/level/ServerExplosion.java
-@@ -110,6 +110,7 @@ public class ServerExplosion implements Explosion {
+@@ -110,6 +110,8 @@ public class ServerExplosion implements Explosion {
      private List<BlockPos> calculateExplodedPositions() {
 +        org.lighter.physics.FastExplosionSolver.beginExplosion(); // Lighter - init thread-local resistance cache
          Set<BlockPos> set = new ObjectArrayList<>(); // Paper
@@ -218,7 +218,7 @@ index 0000000..1111111 100644
          for (int i = 0; i < 16; i++) {
              for (int i2 = 0; i2 < 16; i2++) {
                  for (int i3 = 0; i3 < 16; i3++) {
-@@ -135,10 +136,15 @@ public class ServerExplosion implements Explosion {
+@@ -135,17 +136,20 @@ public class ServerExplosion implements Explosion {
                              BlockPos blockPos = BlockPos.containing(d4, d5, d6);
                              BlockState blockState = this.level.getBlockState(blockPos);
                              FluidState fluidState = this.level.getFluidState(blockPos);
@@ -249,7 +249,7 @@ diff --git a/net/minecraft/world/level/block/entity/HopperBlockEntity.java b/net
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
-@@ -115,6 +115,15 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+@@ -115,8 +115,15 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
      public static void pushItemsTick(Level level, BlockPos pos, BlockState state, HopperBlockEntity blockEntity) {
          blockEntity.cooldownTime--;
          blockEntity.tickedGameTime = level.getGameTime();
@@ -270,7 +270,7 @@ diff --git a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.j
 index 0000000..1111111 100644
 --- a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
-@@ -310,6 +310,14 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
+@@ -310,3 +310,10 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
      public static void serverTick(ServerLevel level, BlockPos pos, BlockState state, AbstractFurnaceBlockEntity furnace) {
          boolean isLit = furnace.isLit();
 +        if (!isLit && furnace.items.get(0).isEmpty() && furnace.items.get(1).isEmpty()) {
