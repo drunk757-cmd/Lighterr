@@ -52,7 +52,13 @@ jobs:
 
           // --- Lighter 1.21.11 Overlay ---
           EOF
-          cat lighter-src/lighter-server/build.gradle.kts >> leaf-upstream/leaf-server/build.gradle.kts
+          {
+  grep '^import ' lighter-src/lighter-server/build.gradle.kts || true
+  cat leaf-upstream/leaf-server/build.gradle.kts
+  echo ""
+  echo "// --- Lighter 1.21.11 Overlay ---"
+  grep -v '^import ' lighter-src/lighter-server/build.gradle.kts || true
+} > leaf-upstream/leaf-server/build.gradle.kts.tmp && mv leaf-upstream/leaf-server/build.gradle.kts.tmp leaf-upstream/leaf-server/build.gradle.kts
 
       - name: Build Lighter Paperclip jar
         working-directory: leaf-upstream
