@@ -117,24 +117,6 @@ def main():
 
     # --- PATCH 0003: Spatial Grid, Netty Coalescing, Event Short-Circuit ---
     patch_file(
-        "Entity.java",
-        "lighter$spatialChunkKey",
-        r"(public abstract class Entity\b.*?\{)",
-        r"\1\n    public long lighter$spatialChunkKey = org.lighter.spatial.LighterSpatialGrid.UNTRACKED_KEY;\n    public net.minecraft.world.level.block.state.BlockState lighter$lastSupportState;\n    public int lighter$dabTickCounter = 0;",
-    )
-    patch_file(
-        "ServerLevel.java",
-        "lighter$spatialGrid",
-        r"(public class ServerLevel\b.*?\{)",
-        r"\1\n    private final org.lighter.spatial.LighterSpatialGrid lighter$spatialGrid = new org.lighter.spatial.LighterSpatialGrid();\n    public org.lighter.spatial.LighterSpatialGrid lighter$getSpatialGrid() { return this.lighter$spatialGrid; }\n    private final org.lighter.threading.WorldTickSnapshot lighter$tickSnapshot = new org.lighter.threading.WorldTickSnapshot();\n    public org.lighter.threading.WorldTickSnapshot lighter$getTickSnapshot() { return this.lighter$tickSnapshot; }\n    private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap lighter$fallingBlockColumnCounts = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(64);\n    public it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap lighter$getFallingBlockColumnCounts() { return this.lighter$fallingBlockColumnCounts; }",
-    )
-    patch_file(
-        "Connection.java",
-        "lighter$flushPending",
-        r"(public class Connection\b.*?\{)",
-        r"\1\n    private final java.util.concurrent.atomic.AtomicBoolean lighter$flushPending = new java.util.concurrent.atomic.AtomicBoolean(false);\n    public boolean lighter$tryMarkFlushPending() { return this.lighter$flushPending.compareAndSet(false, true); }\n    public void lighter$clearFlushPending() { this.lighter$flushPending.set(false); }",
-    )
-    patch_file(
         "Connection.java",
         "PacketCoalescingManager.shouldCoalesce",
         r"(private void sendPacket\(Packet<\?> packet,\s*@Nullable PacketSendListener sendListener,\s*boolean flush\)\s*\{)",
@@ -146,12 +128,6 @@ def main():
         r"(this\.playerList\.tick\(\);)",
         r"\1\n        org.lighter.benchmark.LighterBotManager.tickBots();\n        org.lighter.network.PacketCoalescingManager.flushAll();",
     )
-    patch_file(
-        "HandlerList.java",
-        "EventShortCircuitGuard.refresh()",
-        r"(public static void bakeAll\(\)\s*\{.*?\n\s*\})",
-        r"\1\n    static { /* Lighter hook */ }",
-    )
 
     # --- PATCH 0004: Hybrid Multi-Threading ---
     patch_file(
@@ -159,20 +135,6 @@ def main():
         "LighterComputePool.shutdown()",
         r"(AsyncChunkIOExecutor\.shutdown\(\);[^\n]*)",
         r"\1\n        org.lighter.threading.LighterComputePool.shutdown(); // Lighter",
-    )
-    patch_file(
-        "LivingEntity.java",
-        "ParallelEntityCompute.applyPrecomputedPush",
-        r"(protected void pushEntities\(\)\s*\{)",
-        r"\1\n        if (this.level() instanceof net.minecraft.server.level.ServerLevel sl && org.lighter.threading.ParallelEntityCompute.applyPrecomputedPush(this, sl.lighter$getTickSnapshot())) return;",
-    )
-
-    # --- PATCH 0005: Physics & BlockEntity Sleep ---
-    patch_file(
-        "BlockEntity.java",
-        "lighter$sleeping",
-        r"(public abstract class BlockEntity\b.*?\{)",
-        r"\1\n    public boolean lighter$sleeping = false;\n    public int lighter$idleTicks = 0;\n    public void lighter$wakeUp() { this.lighter$sleeping = false; this.lighter$idleTicks = 0; }",
     )
 
     # --- PATCH 0006: /lighter command & bot cleanup ---

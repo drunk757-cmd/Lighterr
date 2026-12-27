@@ -17,6 +17,8 @@ import org.lighter.LighterConfig;
 import org.lighter.benchmark.LighterBotManager;
 import org.lighter.memory.OffHeapArenaManager;
 import org.lighter.network.SharedChunkPacketCache;
+import org.lighter.physics.BlockEntitySleepManager;
+import org.lighter.physics.DynamicActivationGovernor;
 import org.lighter.storage.AsyncChunkIOExecutor;
 
 /**
@@ -29,7 +31,7 @@ public final class LighterCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(
             Commands.literal("lighter")
-                .requires(src -> src.hasPermission(4) || src.getBukkitSender().hasPermission("lighter.admin"))
+                .requires(src -> src.getBukkitSender().isOp() || src.getBukkitSender().hasPermission("lighter.admin"))
                 .then(Commands.literal("reload").executes(ctx -> executeReload(ctx.getSource())))
                 .then(Commands.literal("metrics").executes(ctx -> executeMetrics(ctx.getSource())))
                 .then(
@@ -149,26 +151,13 @@ public final class LighterCommand {
         int realPlayers = Math.max(0, server.getPlayerCount() - LighterBotManager.getFullModeBotCount());
         int loadedChunks = 0;
         int tickingEntities = 0;
-        int dabThrottled = 0;
-        int sleepingBlockEntities = 0;
+        int dabThrottled = DynamicActivationGovernor.getThrottledCount();
+        int sleepingBlockEntities = BlockEntitySleepManager.getSleepingCount();
 
         for (ServerLevel lvl : server.getAllLevels()) {
-            loadedChunks += lvl.getChunkSource().getLoadedChunksCount();
+            loadedChunks += lvl.getWorld().getLoadedChunks().length;
             for (Entity e : lvl.getAllEntities()) {
                 tickingEntities++;
-                if (e.lighter$dabTickCounter > 0) {
-                    dabThrottled++;
-                }
-            }
-            for (var holder : lvl.getChunkSource().chunkMap.visibleChunkMap.values()) {
-                LevelChunk chunk = holder.getTickingChunk();
-                if (chunk != null) {
-                    for (var be : chunk.getBlockEntities().values()) {
-                        if (be.lighter$sleeping) {
-                            sleepingBlockEntities++;
-                        }
-                    }
-                }
             }
         }
 

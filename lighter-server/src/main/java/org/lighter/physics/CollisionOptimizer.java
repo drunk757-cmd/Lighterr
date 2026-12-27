@@ -4,8 +4,7 @@ import java.util.List;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
-import net.minecraft.world.entity.decoration.ItemFrame;
-import net.minecraft.world.entity.decoration.Painting;
+import net.minecraft.world.entity.decoration.HangingEntity;
 import org.lighter.LighterConfig;
 
 /**
@@ -27,7 +26,7 @@ public final class CollisionOptimizer {
         if (entity instanceof ArmorStand stand) {
             return stand.isMarker() || !stand.isPushable();
         }
-        if (entity instanceof ItemFrame || entity instanceof Painting) {
+        if (entity instanceof HangingEntity) {
             return true;
         }
         return entity instanceof LivingEntity living && living.isSleeping();

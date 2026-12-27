@@ -1,5 +1,6 @@
 package org.lighter.physics;
 
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -8,6 +9,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.lighter.LighterConfig;
+import org.lighter.spatial.LighterSpatialGrid;
 
 /**
  * Dynamic Activation Range (DAB) and Idle Gravity Skip governor.
@@ -18,7 +20,14 @@ import org.lighter.LighterConfig;
  */
 public final class DynamicActivationGovernor {
 
+    private static final WeakHashMap<Entity, BlockState> LAST_SUPPORT_STATE = new WeakHashMap<>();
+    private static volatile int lastThrottledCount = 0;
+
     private DynamicActivationGovernor() {}
+
+    public static int getThrottledCount() {
+        return lastThrottledCount;
+    }
 
     /**
      * Returns the tick interval for {@code entity}: {@code 1} within DAB range (20 TPS),
@@ -39,7 +48,7 @@ public final class DynamicActivationGovernor {
         int cz = entity.chunkPosition().z;
 
         final double[] minDistSqr = {Double.MAX_VALUE};
-        level.lighter$getSpatialGrid().forEachPlayerInRadius(cx, cz, chunkRadius, playerId -> {
+        LighterSpatialGrid.forLevel(level).forEachPlayerInRadius(cx, cz, chunkRadius, playerId -> {
             if (level.getEntity(playerId) instanceof ServerPlayer player && !player.isSpectator()) {
                 double d = player.distanceToSqr(entity);
                 if (d < minDistSqr[0]) {
@@ -48,7 +57,11 @@ public final class DynamicActivationGovernor {
             }
         });
 
-        return minDistSqr[0] <= rangeSqr ? 1 : LighterConfig.physicsDabTickInterval;
+        int interval = minDistSqr[0] <= rangeSqr ? 1 : LighterConfig.physicsDabTickInterval;
+        if (interval > 1) {
+            lastThrottledCount++;
+        }
+        return interval;
     }
 
     /**
@@ -60,15 +73,15 @@ public final class DynamicActivationGovernor {
             return false;
         }
         if (!entity.getDeltaMovement().equals(Vec3.ZERO)) {
-            entity.lighter$lastSupportState = null;
+            LAST_SUPPORT_STATE.remove(entity);
             return false;
         }
         BlockPos below = entity.getBlockPosBelowThatAffectsMyMovement();
         BlockState currentSupport = entity.level().getBlockState(below);
-        if (currentSupport == entity.lighter$lastSupportState) {
+        if (currentSupport == LAST_SUPPORT_STATE.get(entity)) {
             return true;
         }
-        entity.lighter$lastSupportState = currentSupport;
+        LAST_SUPPORT_STATE.put(entity, currentSupport);
         return false;
     }
 }

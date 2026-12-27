@@ -38,9 +38,10 @@ public final class LighterBotManager {
             return 0;
         }
 
-        double spawnX = level.getSharedSpawnPos().getX() + 0.5;
-        double spawnY = level.getSharedSpawnPos().getY() + 1.0;
-        double spawnZ = level.getSharedSpawnPos().getZ() + 0.5;
+        org.bukkit.Location spawn = level.getWorld().getSpawnLocation();
+        double spawnX = spawn.getX() + 0.5;
+        double spawnY = spawn.getY() + 1.0;
+        double spawnZ = spawn.getZ() + 0.5;
 
         int spawned = 0;
         for (int i = 0; i < allowed; i++) {

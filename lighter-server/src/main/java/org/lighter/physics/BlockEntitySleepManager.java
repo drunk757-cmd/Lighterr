@@ -1,5 +1,8 @@
 package org.lighter.physics;
 
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
@@ -16,8 +19,26 @@ import org.lighter.LighterConfig;
 public final class BlockEntitySleepManager {
 
     private static final Direction[] DIRS = Direction.values();
+    private static final Set<BlockEntity> SLEEPING_BLOCK_ENTITIES =
+        Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     private BlockEntitySleepManager() {}
+
+    public static int getSleepingCount() {
+        return SLEEPING_BLOCK_ENTITIES.size();
+    }
+
+    public static boolean isSleeping(BlockEntity be) {
+        return SLEEPING_BLOCK_ENTITIES.contains(be);
+    }
+
+    public static void setSleeping(BlockEntity be, boolean sleeping) {
+        if (sleeping) {
+            SLEEPING_BLOCK_ENTITIES.add(be);
+        } else {
+            SLEEPING_BLOCK_ENTITIES.remove(be);
+        }
+    }
 
     public static boolean isSleepable(BlockEntity be) {
         return LighterConfig.eventDrivenBlockEntitySleep
@@ -49,7 +70,7 @@ public final class BlockEntitySleepManager {
         }
         BlockEntity be = level.getBlockEntity(pos);
         if (be != null && isSleepable(be)) {
-            be.lighter$wakeUp();
+            SLEEPING_BLOCK_ENTITIES.remove(be);
         }
     }
 }

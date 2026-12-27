@@ -1,6 +1,8 @@
 package org.lighter.network;
 
 import io.netty.channel.Channel;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
@@ -19,6 +21,7 @@ import org.lighter.LighterConfig;
 public final class PacketCoalescingManager {
 
     private static final ConcurrentLinkedQueue<Connection> DIRTY_CONNECTIONS = new ConcurrentLinkedQueue<>();
+    private static final Set<Connection> PENDING_SET = ConcurrentHashMap.newKeySet();
 
     private PacketCoalescingManager() {}
 
@@ -37,7 +40,7 @@ public final class PacketCoalescingManager {
     }
 
     public static void markDirty(Connection connection) {
-        if (connection.lighter$tryMarkFlushPending()) {
+        if (PENDING_SET.add(connection)) {
             DIRTY_CONNECTIONS.offer(connection);
         }
     }
@@ -48,7 +51,7 @@ public final class PacketCoalescingManager {
     public static void flushAll() {
         Connection conn;
         while ((conn = DIRTY_CONNECTIONS.poll()) != null) {
-            conn.lighter$clearFlushPending();
+            PENDING_SET.remove(conn);
             Channel ch = conn.channel;
             if (ch != null && ch.isActive()) {
                 ch.flush();

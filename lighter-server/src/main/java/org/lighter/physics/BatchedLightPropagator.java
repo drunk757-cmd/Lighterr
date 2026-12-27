@@ -15,9 +15,10 @@ public final class BatchedLightPropagator {
 
     private final Long2ObjectOpenHashMap<LongOpenHashSet> dirtySections = new Long2ObjectOpenHashMap<>(256);
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+    private boolean flushing = false;
 
     public boolean enqueueCheckBlock(BlockPos pos) {
-        if (!LighterConfig.batchedLightEngine) {
+        if (this.flushing || !LighterConfig.batchedLightEngine) {
             return false;
         }
         long sectionKey = SectionPos.asLong(pos);
@@ -37,17 +38,22 @@ public final class BatchedLightPropagator {
         if (this.dirtySections.isEmpty()) {
             return;
         }
-        var sectionIt = this.dirtySections.long2ObjectEntrySet().fastIterator();
-        while (sectionIt.hasNext()) {
-            var entry = sectionIt.next();
-            LongOpenHashSet positions = entry.getValue();
-            var posIt = positions.iterator();
-            while (posIt.hasNext()) {
-                this.cursor.set(posIt.nextLong());
-                engine.lighter$runDirectCheckBlock(this.cursor);
+        this.flushing = true;
+        try {
+            var sectionIt = this.dirtySections.long2ObjectEntrySet().fastIterator();
+            while (sectionIt.hasNext()) {
+                var entry = sectionIt.next();
+                LongOpenHashSet positions = entry.getValue();
+                var posIt = positions.iterator();
+                while (posIt.hasNext()) {
+                    this.cursor.set(posIt.nextLong());
+                    engine.checkBlock(this.cursor);
+                }
+                positions.clear();
             }
-            positions.clear();
+            this.dirtySections.clear();
+        } finally {
+            this.flushing = false;
         }
-        this.dirtySections.clear();
     }
 }

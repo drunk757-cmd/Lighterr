@@ -13,8 +13,8 @@ dependencies {
     // Multi-platform Netty native transports (linux x86_64 & aarch64)
     implementation("io.netty:netty-transport-native-epoll:4.1.115.Final:linux-x86_64")
     implementation("io.netty:netty-transport-native-epoll:4.1.115.Final:linux-aarch_64")
-//     implementation("io.netty:netty-incubator-transport-native-io_uring:0.0.25.Final:linux-x86_64")
-//     implementation("io.netty:netty-incubator-transport-native-io_uring:0.0.25.Final:linux-aarch_64")
+    implementation("io.netty.incubator:netty-incubator-transport-native-io_uring:0.0.25.Final:linux-x86_64")
+    implementation("io.netty.incubator:netty-incubator-transport-native-io_uring:0.0.25.Final:linux-aarch_64")
 
     // Velocity native compression & crypto
     implementation("com.velocitypowered:velocity-native:3.3.0-SNAPSHOT")

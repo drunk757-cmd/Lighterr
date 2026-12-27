@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.pathfinder.Path;
@@ -65,12 +66,14 @@ public final class WorldTickSnapshot {
         this.loadedChunksSnapshot.clear();
 
         // Capture loaded chunks map on main thread for lock-free worker block/fluid reads
-        level.getChunkSource().chunkMap.visibleChunkMap.forEach((key, holder) -> {
-            LevelChunk chunk = holder.getTickingChunk();
-            if (chunk != null) {
-                this.loadedChunksSnapshot.put(key, chunk);
+        for (org.bukkit.Chunk bukkitChunk : level.getWorld().getLoadedChunks()) {
+            if (bukkitChunk instanceof org.bukkit.craftbukkit.CraftChunk craftChunk) {
+                var access = craftChunk.getHandle(ChunkStatus.FULL);
+                if (access instanceof LevelChunk chunk) {
+                    this.loadedChunksSnapshot.put(ChunkPos.asLong(chunk.getPos().x, chunk.getPos().z), chunk);
+                }
             }
-        });
+        }
     }
 
     public void captureEntity(Entity entity) {

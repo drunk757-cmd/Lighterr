@@ -105,7 +105,6 @@ public final class OffHeapBitStorage implements BitStorage, AutoCloseable {
         return getAndSetUnchecked(index, value);
     }
 
-    @Override
     public int getAndSetUnchecked(int index, int value) {
         int cell = cellIndex(index);
         long word = this.segment.getAtIndex(ValueLayout.JAVA_LONG, cell);

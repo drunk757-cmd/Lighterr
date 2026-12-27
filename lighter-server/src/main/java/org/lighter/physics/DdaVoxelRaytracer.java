@@ -1,6 +1,7 @@
 package org.lighter.physics;
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import java.util.WeakHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -22,6 +23,7 @@ import org.lighter.LighterConfig;
 public final class DdaVoxelRaytracer {
 
     private static final int MAX_DDA_STEPS = 128;
+    private static final WeakHashMap<ServerLevel, Long2IntOpenHashMap> COLUMN_COUNTS = new WeakHashMap<>();
 
     private DdaVoxelRaytracer() {}
 
@@ -119,7 +121,10 @@ public final class DdaVoxelRaytracer {
      * Enforces {@code physics.max-falling-blocks-per-column} when spawning {@link FallingBlockEntity}.
      */
     public static boolean canSpawnFallingBlockInColumn(ServerLevel level, BlockPos pos) {
-        Long2IntOpenHashMap counts = level.lighter$getFallingBlockColumnCounts();
+        Long2IntOpenHashMap counts;
+        synchronized (COLUMN_COUNTS) {
+            counts = COLUMN_COUNTS.computeIfAbsent(level, k -> new Long2IntOpenHashMap(64));
+        }
         long colKey = ((long) pos.getX() << 32) ^ (pos.getZ() & 0xFFFFFFFFL);
         int active = counts.get(colKey);
         if (active >= LighterConfig.physicsMaxFallingBlocksPerColumn) {

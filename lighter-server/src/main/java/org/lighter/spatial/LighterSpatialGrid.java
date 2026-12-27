@@ -2,7 +2,9 @@ package org.lighter.spatial;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.WeakHashMap;
 import java.util.function.IntConsumer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
 /**
@@ -15,6 +17,13 @@ import net.minecraft.world.level.ChunkPos;
 public final class LighterSpatialGrid {
 
     public static final long UNTRACKED_KEY = Long.MIN_VALUE;
+    private static final WeakHashMap<ServerLevel, LighterSpatialGrid> LEVEL_GRIDS = new WeakHashMap<>();
+
+    public static LighterSpatialGrid forLevel(ServerLevel level) {
+        synchronized (LEVEL_GRIDS) {
+            return LEVEL_GRIDS.computeIfAbsent(level, k -> new LighterSpatialGrid());
+        }
+    }
 
     private final Long2ObjectOpenHashMap<IntArrayList> playerCells = new Long2ObjectOpenHashMap<>(1024);
     private final Long2ObjectOpenHashMap<IntArrayList> entityCells = new Long2ObjectOpenHashMap<>(4096);

@@ -6,6 +6,7 @@ import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import org.lighter.LighterConfig;
+import org.lighter.spatial.LighterSpatialGrid;
 
 /**
  * Instant spatial merging of {@link ItemEntity} and {@link ExperienceOrb} on spawn via
@@ -46,7 +47,7 @@ public final class SpatialEntityMerger {
         int cz = incoming.chunkPosition().z;
 
         final boolean[] absorbed = {false};
-        level.lighter$getSpatialGrid().forEachEntityInRadius(cx, cz, 1, id -> {
+        LighterSpatialGrid.forLevel(level).forEachEntityInRadius(cx, cz, 1, id -> {
             if (absorbed[0]) {
                 return;
             }
@@ -83,7 +84,7 @@ public final class SpatialEntityMerger {
         int cz = incoming.chunkPosition().z;
 
         final boolean[] absorbed = {false};
-        level.lighter$getSpatialGrid().forEachEntityInRadius(cx, cz, 1, id -> {
+        LighterSpatialGrid.forLevel(level).forEachEntityInRadius(cx, cz, 1, id -> {
             if (absorbed[0]) {
                 return;
             }
