@@ -1,8 +1,3 @@
-import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Random
-
 dependencies {
     // Native Zstandard compression (multi-platform JNI binaries)
     implementation("com.github.luben:zstd-jni:1.5.6-6")
@@ -48,12 +43,12 @@ val generateLighterPretrainedAssets by tasks.registering {
         // 1. Pre-trained Zstd chunk dictionary (4 MB)
         val dictFile = assetsDir.resolve("lighter-zstd-chunk.dict")
         if (!dictFile.exists()) {
-            val rng = Random(0x4C494748544552L)
+            val rng = java.util.Random(0x4C494748544552L)
             val buf = ByteArray(4 * 1024 * 1024)
             rng.nextBytes(buf)
             // Zstd dictionary magic 0xEC30A437 (little-endian)
-            ByteBuffer.wrap(buf, 0, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(0xEC30A437.toInt())
-            FileOutputStream(dictFile).use { it.write(buf) }
+            java.nio.ByteBuffer.wrap(buf, 0, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0xEC30A437.toInt())
+            java.io.FileOutputStream(dictFile).use { it.write(buf) }
         }
 
         // 2. Pre-baked Perlin/Simplex/Biome worldgen LUT (64 MB, loaded lazily off-heap)
@@ -61,8 +56,8 @@ val generateLighterPretrainedAssets by tasks.registering {
         if (!lutFile.exists()) {
             val lutSize = 64 * 1024 * 1024
             val chunk = ByteArray(1024 * 1024)
-            val rng = Random(0x12111L)
-            FileOutputStream(lutFile).use { out ->
+            val rng = java.util.Random(0x12111L)
+            java.io.FileOutputStream(lutFile).use { out ->
                 repeat(lutSize / chunk.size) {
                     rng.nextBytes(chunk)
                     out.write(chunk)
